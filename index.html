@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>冰原小迷宮</title>
+  <style>
+    body {
+      font-family: Georgia, "Noto Sans TC", sans-serif;
+      text-align: center;
+      background-color: #F0F9FF;
+      color: #1E293B;
+      padding-top: 24px;
+      margin: 0;
+    }
+    .legend {
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+      margin: 10px auto 14px;
+      font-size: 14px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .box {
+      width: 14px;
+      height: 14px;
+      display: inline-block;
+      border-radius: 3px;
+      border: 1px solid #1E293B;
+    }
+    input[type="text"] {
+      border: 2px solid #38BDF8;
+      border-radius: 6px;
+      padding: 6px 10px;
+      background-color: #FFFFFF;
+      color: #1E293B;
+      outline: none;
+    }
+    input[type="text"]:focus {
+      border-color: #0284C7;
+    }
+  </style>
+</head>
+<body onload="startGame()">
+
+  <h2>冰原小迷宮</h2>
+  <p style="margin: 6px 0; font-size: 14px;">
+    點擊輸入框，用 <strong>W / A / S / D</strong> 控制小吉伊走到右下角 <strong>對岸</strong>（按 <strong>R</strong> 重抽冰原）。<br>
+    規則：每局隨機掉落 <strong>4、6、8 或 12 顆</strong>深色冰礁，若路被封死即為天崩開局。
+  </p>
+
+  <div class="legend">
+    <div class="legend-item"><span class="box" style="background-color: #FFFFFF;"></span>吉伊</div>
+    <div class="legend-item"><span class="box" style="background-color: #FACC15;"></span>對岸</div>
+    <div class="legend-item"><span class="box" style="background-color: #7DD3FC;"></span>冰牆</div>
+    <div class="legend-item"><span class="box" style="background-color: #334155;"></span>冰礁</div>
+  </div>
+
+  <input type="text" id="mazeInput" size="35" placeholder="點此輸入 W / A / S / D..." onkeypress="movePlayer(event)">
+  <br><br>
+
+  <canvas id="myCanvas" width="400" height="400" style="border: 4px solid #1E293B; border-radius: 8px; background-color: #E0F2FE;"></canvas>
+
+  <p id="myData">目前位置：(0, 0) ｜ 目標對岸：(9, 9)</p>
+  <p style="font-size: 12px; color: #64748B;">AI 協助聲明：本作業結構與程式碼由 Google Gemini 協助撰寫與整合。</p>
+
+  <script>
+    // ==========================================
+    // 【一、遊戲基本參數設定】
+    // ==========================================
+    var size = 40;      // 畫布寬高 400px 分成 10 格，每格邊長為 40px
+    var gridMax = 9;    // 陣列索引從 0 開始，10 格的座標範圍是 0 ~ 9
+    var playerX = 0, playerY = 0; // 主角（吉伊）目前所在的格子座標，起點在左上角 (0, 0)
+    var goalX = 9, goalY = 9;     // 終點（對岸）的格子座標，固定在右下角 (9, 9)
+
+    // 隨機冰礁數量的選項陣列：每次開局會從這 4 個數字中隨機挑 1 個
+    var rockOptions = [4, 6, 8, 12];
+
+    // ==========================================
+    // 【二、結局台詞資料庫（Array 陣列）】
+    // 注意：failTitles 與 failSubs 必須「一對一」對齊索引位置（例如第 0 句標題配第 0 句副標）
+    // ==========================================
+    var failTitles = new Array(
+      "呦，這不薄冰哥嗎？",
+      "呦，這不冰哥嗎？",
+      "我這一生如履薄冰",
+      "呀哈？",
+      "尖尖哇嘎奈"
+    );
+    var failSubs = new Array(
+      "今天還沒走到對岸呢？給你20塊錢，打車過去吧。 (按 R 重來)",
+      "還沒到對岸啊？ (按 R 重來)",
+      "你說，我能走到對岸嗎？ (按 R 重來)",
+      "(按 R 重來)",
+      "(按 R 重來)"
+    );
+
+    var winTitles = new Array(
+      "呦，這不是薄冰哥嗎？",
+      "我這一生如履薄冰",
+      "兄弟們，到對岸了"
+    );
+    var winSubs = new Array(
+      "你走到對岸了哦？ (按 R 再玩一局)",
+      "(按 R 再玩一局)",
+      "(按 R 再玩一局)"
+    );
+
+    // ==========================================
+    // 【三、三維陣列地圖庫】
+    // 結構：maps[第幾張地圖][第幾列 r (Y軸)][第幾欄 c (X軸)]
+    // 0 代表可通行的冰面，1 代表固定的冰川牆壁
+    // ==========================================
+    var maps = [
+      [
+        [0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [0, 1, 0, 1, 0, 1, 1, 1, 1, 0],
+        [0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+        [0, 1, 1, 1, 0, 1, 0, 1, 1, 0],
+        [0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
+        [1, 1, 0, 1, 1, 1, 0, 1, 0, 1],
+        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+        [0, 1, 1, 1, 0, 1, 1, 1, 1, 0],
+        [0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [1, 1, 0, 0, 0, 1, 1, 1, 0, 0]
+      ],
+      [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+        [0, 1, 0, 0, 0, 0, 0, 0, 1, 0],
+        [0, 1, 0, 1, 1, 1, 1, 0, 1, 0],
+        [0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [0, 1, 0, 1, 0, 1, 1, 1, 1, 0],
+        [0, 1, 0, 0, 0, 1, 0, 0, 1, 0],
+        [0, 1, 1, 1, 1, 1, 0, 1, 1, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [1, 1, 1, 1, 0, 1, 1, 1, 0, 0]
+      ],
+      [
+        [0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+        [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+        [0, 0, 0, 0, 1, 0, 0, 0, 1, 0],
+        [0, 1, 1, 0, 1, 1, 1, 0, 1, 0],
+        [0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, 0, 1, 1, 0, 1, 1, 1, 0],
+        [0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+        [1, 1, 0, 1, 0, 1, 1, 0, 1, 0],
+        [0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+        [0, 1, 1, 1, 1, 0, 0, 0, 1, 0]
+      ]
+    ];
+
+    // ==========================================
+    // 【四、遊戲狀態與障礙物儲存變數】
+    // ==========================================
+    var baseLength = 0;       // 記錄「固定冰牆」共有幾塊。wallX 陣列中，索引小於 baseLength 的是固定冰牆，大於等於的則是隨機冰礁
+    var rockCount = 3;        // 本局抽到的隨機冰礁數量
+    var wallX = [], wallY = []; // 平行陣列：用同一組索引 i 儲存所有障礙物（冰牆＋冰礁）的 X 與 Y 座標
+    var stepHistory = [];     // 儲存主角最近走過的座標字串，用來展示 slice() 切片功能
+    var isGameOver = false;   // 布林值旗標：true 代表遊戲已結束（過關或天崩死路），此時鎖定方向鍵移動
+    var endTitle = "", endSub = ""; // 遊戲結束時要畫在畫布中央的標題與副標題
+
+    // 輔助函式：輸入一組 (x, y) 座標，用 for 迴圈逐一比對是否在障礙物陣列中
+    function hasWall(x, y) {
+      var i;
+      for (i = 0; i < wallX.length; i++) {
+        if (wallX[i] === x && wallY[i] === y) return true; // 找到相符座標，代表該格有障礙物
+      }
+      return false; // 全部檢查完都沒有，代表是空地
+    }
+
+    // ==========================================
+    // 【五、尋路演算法（廣度優先搜尋 BFS 概念）】
+    // 用途：在玩家開始走之前，先由電腦模擬「從 (0,0) 出發把所有能走到的格子都走一遍」，
+    // 檢查終點 (9,9) 是否在可抵達名單內，藉此判斷是不是被冰礁完全堵死的「天崩開局」。
+    // ==========================================
+    function canReachGoal() {
+      var reachX = [0], reachY = [0];        // 可抵達的格子清單，一開始只有起點 (0, 0)
+      var dx = [0, 0, -1, 1], dy = [-1, 1, 0, 0]; // 上、下、左、右四個方向的座標偏移量
+      var i, d, k;
+
+      // 注意：reachX.length 會隨著找到新路而動態變長，迴圈會一直跑到把所有相連的空地都探索完為止
+      for (i = 0; i < reachX.length; i++) {
+        // 如果目前探索到的格子剛好就是終點 (9, 9)，代表有路可通，直接回傳 true
+        if (reachX[i] === goalX && reachY[i] === goalY) return true;
+
+        // 測試目前格子 (reachX[i], reachY[i]) 的上、下、左、右四個相鄰格子
+        for (d = 0; d < 4; d++) {
+          var nx = reachX[i] + dx[d], ny = reachY[i] + dy[d];
+
+          // 條件：新座標不能超出 0~9 邊界，且該格不能是牆壁或冰礁
+          if (nx >= 0 && nx <= gridMax && ny >= 0 && ny <= gridMax && !hasWall(nx, ny)) {
+            // 檢查這個新格子是不是已經加入過清單了（避免重複繞圈圈）
+            var visited = false;
+            for (k = 0; k < reachX.length; k++) {
+              if (reachX[k] === nx && reachY[k] === ny) visited = true;
+            }
+            // 如果是還沒探索過的新空地，就放進清單裡，等下一輪迴圈繼續往外擴散
+            if (!visited) { reachX.push(nx); reachY.push(ny); }
+          }
+        }
+      }
+      // 所有能走的格子都擴散完了，始終沒碰到終點 (9, 9)，代表路被完全封死
+      return false;
+    }
+
+    // ==========================================
+    // 【六、遊戲初始化與重抽地圖】
+    // ==========================================
+    function startGame() {
+      // 重設主角位置與所有紀錄陣列
+      playerX = 0; playerY = 0;
+      wallX = []; wallY = [];
+      stepHistory = ["(0,0)"];
+      isGameOver = false;
+
+      // 1. 隨機挑選一張迷宮底圖（Math.random() 產生 0~0.999... 的小數，乘以 3 再無條件捨去得到 0, 1 或 2）
+      var pickMap = Math.floor(Math.random() * maps.length);
+      var selectedMap = maps[pickMap];
+
+      // 2. 用雙層 for 迴圈掃描 10x10 二維陣列，把值為 1 的格子轉存進 wallX, wallY
+      // 注意：外層 r 是列（對應 Y 軸），內層 c 是欄（對應 X 軸）
+      var r, c;
+      for (r = 0; r < 10; r++) {
+        for (c = 0; c < 10; c++) {
+          if (selectedMap[r][c] === 1) {
+            wallX.push(c);
+            wallY.push(r);
+          }
+        }
+      }
+      // 記住固定冰牆的數量，方便等一下畫圖時區分顏色
+      baseLength = wallX.length;
+
+      // 3. 從 [4, 6, 8, 12] 中隨機抽取本局要掉落幾顆冰礁
+      var pickRock = Math.floor(Math.random() * rockOptions.length);
+      rockCount = rockOptions[pickRock];
+
+      // 4. 隨機生成對應數量的冰礁座標
+      var count;
+      for (count = 0; count < rockCount; count++) {
+        var rx = Math.floor(Math.random() * 10);
+        var ry = Math.floor(Math.random() * 10);
+
+        // 防呆檢查：冰礁不能壓在起點 (0,0)、不能壓在終點 (9,9)，也不能跟現有牆壁重疊
+        if ((rx === 0 && ry === 0) || (rx === goalX && ry === goalY) || hasWall(rx, ry)) {
+          count--; // 若位置無效，把計數器退回 1 格，強迫這一輪重新抽一次座標
+        } else {
+          wallX.push(rx);
+          wallY.push(ry);
+        }
+      }
+
+      // 5. 呼叫尋路函式檢查：若落石把路完全封死，立刻判定為天崩開局並隨機挑選嘲諷台詞
+      if (!canReachGoal()) {
+        isGameOver = true;
+        var randFail = Math.floor(Math.random() * failTitles.length);
+        endTitle = failTitles[randFail];
+        endSub = failSubs[randFail];
+      }
+
+      // 更新網頁下方的提示文字並重繪畫布
+      document.getElementById("myData").innerHTML = 
+        "冰原框架 #" + (pickMap + 1) + " ｜ 本局隨機掉落 <strong>" + rockCount + " 顆</strong>冰礁 ｜ 目前位置：(0, 0)";
+      drawMaze();
+    }
+
+    // ==========================================
+    // 【七、鍵盤事件處理（onkeypress 與 keyCode）】
+    // ==========================================
+    function movePlayer(event) {
+      // 取得按鍵的 ASCII 編碼（相容不同瀏覽器寫法）
+      var myCode = event.keyCode || event.which;
+
+      // 視覺優化：延遲 10 毫秒後用 slice(-1) 只保留輸入框最後輸入的 1 個字母，避免框內擠滿一長串 wwwwdddd
+      var box = document.getElementById("mazeInput");
+      setTimeout(function() { box.value = box.value.slice(-1); }, 10);
+
+      // 偵測 R 鍵（小寫 r = 114，大寫 R = 82）：任何時候按 R 都能立刻重開一局
+      if (myCode === 114 || myCode === 82) { startGame(); return; }
+
+      // 如果已經天崩死路或已經過關，忽略後續的方向鍵輸入
+      if (isGameOver) return;
+
+      // 先用暫存變數 nextX, nextY 計算「下一步預計要去哪裡」，確認沒撞牆才真正移動主角
+      var nextX = playerX, nextY = playerY;
+      if (myCode === 119 || myCode === 87) nextY -= 1;      // W (119/87)：Y 減少（往上）
+      else if (myCode === 115 || myCode === 83) nextY += 1; // S (115/83)：Y 增加（往下）
+      else if (myCode === 97 || myCode === 65) nextX -= 1;  // A (97/65) ：X 減少（往左）
+      else if (myCode === 100 || myCode === 68) nextX += 1; // D (100/68)：X 增加（往右）
+      else return; // 按到其他無關按鍵則直接結束函式
+
+      // 碰撞偵測：檢查下一步是否超出畫布邊界 (0~9)，或是撞到冰牆／冰礁
+      if (nextX < 0 || nextX > gridMax || nextY < 0 || nextY > gridMax || hasWall(nextX, nextY)) {
+        document.getElementById("myData").innerHTML = 
+          "ASCII CODE : " + myCode + " ｜ 本局隨機 " + rockCount + " 顆冰礁 ｜ 此路不通";
+        return; // 直接中止，主角停在原地不動
+      }
+
+      // 確認安全可走，正式更新主角座標
+      playerX = nextX; playerY = nextY;
+
+      // 軌跡紀錄：把新座標推進陣列，若超過 4 步就用 slice(1) 切掉最舊的第 0 筆，永遠只留最近 4 步
+      stepHistory.push("(" + playerX + "," + playerY + ")");
+      if (stepHistory.length > 4) stepHistory = stepHistory.slice(1);
+
+      // 勝利判定：檢查是否抵達右下角終點 (9, 9)
+      if (playerX === goalX && playerY === goalY) {
+        isGameOver = true;
+        var randWin = Math.floor(Math.random() * winTitles.length);
+        endTitle = winTitles[randWin];
+        endSub = winSubs[randWin];
+      }
+
+      document.getElementById("myData").innerHTML = 
+        " 本局隨機 " + rockCount + " 顆冰礁 ｜ 最近軌跡：" + stepHistory.join(" → ");
+      drawMaze();
+    }
+
+    // ==========================================
+    // 【八、Canvas 2D 畫面繪製】
+    // ==========================================
+    function drawMaze() {
+      var myDraw = document.getElementById("myCanvas");
+      var ctx = myDraw.getContext("2d");
+
+      // 每次重畫前先清空整張畫布，避免殘留上一步的舊主角殘影
+      ctx.clearRect(0, 0, myDraw.width, myDraw.height);
+
+      // 1. 畫出 10x10 冰面淡藍色格線（畫 9 條直線與 9 條橫線）
+      var g;
+      ctx.strokeStyle = "#BAE6FD";
+      ctx.lineWidth = 1;
+      for (g = 1; g < 10; g++) {
+        ctx.beginPath(); ctx.moveTo(g * size, 0); ctx.lineTo(g * size, myDraw.height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, g * size); ctx.lineTo(myDraw.width, g * size); ctx.stroke();
+      }
+
+      // 2. 畫出所有障礙物（將格子座標乘以每格 40px 換算成像素位置）
+      var i;
+      for (i = 0; i < wallX.length; i++) {
+        ctx.beginPath();
+        if (i < baseLength) {
+          // 索引小於 baseLength 的是「固定冰牆」（淺藍色）
+          ctx.fillStyle = "#7DD3FC";
+          ctx.rect(wallX[i] * size + 1, wallY[i] * size + 1, size - 2, size - 2);
+          ctx.fill();
+          ctx.strokeStyle = "#38BDF8";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          // 索引大於等於 baseLength 的是「隨機冰礁」（深岩藍色，內縮 3px 做出立體區隔）
+          ctx.fillStyle = "#334155";
+          ctx.rect(wallX[i] * size + 3, wallY[i] * size + 3, size - 6, size - 6);
+          ctx.fill();
+          ctx.strokeStyle = "#0F172A";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+
+      // 3. 畫出右下角終點（金黃色方塊）
+      ctx.beginPath();
+      ctx.fillStyle = "#FACC15";
+      ctx.rect(goalX * size + 4, goalY * size + 4, size - 8, size - 8);
+      ctx.fill();
+      ctx.strokeStyle = "#1E293B";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // 4. 畫出主角小吉伊（純白方塊＋深色外框）
+      ctx.beginPath();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.rect(playerX * size + 8, playerY * size + 8, size - 16, size - 16);
+      ctx.fill();
+      ctx.strokeStyle = "#1E293B";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // 幫小吉伊加上左右兩點粉紅腮紅
+      ctx.beginPath();
+      ctx.fillStyle = "#FF9EAA";
+      ctx.rect(playerX * size + 11, playerY * size + 21, 4, 3);
+      ctx.rect(playerX * size + 25, playerY * size + 21, 4, 3);
+      ctx.fill();
+
+      // 5. 若遊戲結束（天崩或過關），在畫布正中央疊加半透明橫幅與描邊文字
+      if (isGameOver) {
+        // 半透明深色底帶（rgba 最後一個數字 0.38 代表不透明度 38%，讓底下的冰礁路況依然清晰可見）
+        ctx.beginPath();
+        ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
+        ctx.rect(0, 152, myDraw.width, 96);
+        ctx.fill();
+
+        // 設定文字水平與垂直置中對齊
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineJoin = "round"; // 讓文字外框轉角圓滑，不會出現尖刺破圖
+
+        // 繪製主標題：先畫深色粗外框 (strokeText)，再填滿亮黃色內文 (fillText)
+        ctx.font = "bold 24px Georgia";
+        ctx.strokeStyle = "#0F172A";
+        ctx.lineWidth = 4;
+        ctx.strokeText(endTitle, myDraw.width / 2, 184);
+        ctx.fillStyle = "#FACC15";
+        ctx.fillText(endTitle, myDraw.width / 2, 184);
+
+        // 繪製副標題：同樣先描黑邊再填白字，確保在任何背景色上都清楚易讀
+        ctx.font = "bold 13px Georgia";
+        ctx.lineWidth = 3;
+        ctx.strokeText(endSub, myDraw.width / 2, 218);
+        ctx.fillStyle = "#F8FAFC";
+        ctx.fillText(endSub, myDraw.width / 2, 218);
+      }
+    }
+  </script>
+</body>
+</html>
